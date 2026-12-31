@@ -25,6 +25,242 @@ namespace MusePet
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Packages", MusePackageFamily, "LocalState");
         private static IntPtr _cachedQaHwnd = IntPtr.Zero;
+        private static uint _hookedMusePid = 0;
+        private static IntPtr _locationHook = IntPtr.Zero;
+        private static NativeMethods.WinEventDelegate _winEventProc; // rooted to prevent GC!
+        private static IntPtr _kbHook = IntPtr.Zero;
+        private static NativeMethods.LowLevelKeyboardProc _kbHookProc; // rooted to prevent GC!
+        private static bool _hookAttachEnabled = false;
+        private static Rectangle _hookPetRect;
+        private static int _hookEdgePeek = 0;
+        private static bool _inHookMove = false;
+        private static bool _suppressHookTemporarily = false;
+        private static int _shiftEnterCloakActive = 0;
+        private static long _lastShiftEnterMoveMs = 0;
+        private static IntPtr _layeredQaHwnd = IntPtr.Zero;
+        private static int _layeredOrigExStyle = 0;
+
+        private static void EnsureLayeredForCloak(IntPtr qa)
+        {
+            if (qa == IntPtr.Zero) return;
+            if (_layeredQaHwnd == qa) return;
+            int ex = NativeMethods.GetWindowLong(qa, NativeMethods.GWL_EXSTYLE);
+            if ((ex & NativeMethods.WS_EX_LAYERED) == 0)
+            {
+                _layeredQaHwnd = qa;
+                _layeredOrigExStyle = ex;
+                NativeMethods.SetWindowLong(qa, NativeMethods.GWL_EXSTYLE, ex | NativeMethods.WS_EX_LAYERED);
+            }
+            NativeMethods.SetLayeredWindowAttributes(qa, 0, 255, NativeMethods.LWA_ALPHA);
+        }
+
+        private static void RestoreLayeredIfOwned()
+        {
+            IntPtr qa = _layeredQaHwnd;
+            if (qa != IntPtr.Zero)
+            {
+                try
+                {
+                    NativeMethods.SetLayeredWindowAttributes(qa, 0, 255, NativeMethods.LWA_ALPHA);
+                    NativeMethods.SetWindowLong(qa, NativeMethods.GWL_EXSTYLE, _layeredOrigExStyle);
+                    NativeMethods.SetWindowPos(
+                        qa, IntPtr.Zero, 0, 0, 0, 0,
+                        NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
+                }
+                catch { }
+                _layeredQaHwnd = IntPtr.Zero;
+            }
+        }
+
+        public static void UpdateAnchorState(bool attachEnabled, Rectangle petRect, int edgePeek)
+        {
+            _hookAttachEnabled = attachEnabled;
+            _hookPetRect = petRect;
+            _hookEdgePeek = edgePeek;
+        }
+
+        public static void EnsureLocationHook()
+        {
+            try
+            {
+                if (_cachedQaHwnd == IntPtr.Zero)
+                {
+                    IntPtr found = FindQuickAccessWindow();
+                    if (found != IntPtr.Zero) _cachedQaHwnd = found;
+                }
+                if (_cachedQaHwnd == IntPtr.Zero) return;
+
+                uint pid;
+                NativeMethods.GetWindowThreadProcessId(_cachedQaHwnd, out pid);
+                if (pid == 0) return;
+
+                if (_locationHook != IntPtr.Zero && _hookedMusePid == pid) return;
+
+                DisposeHook();
+                if (_winEventProc == null)
+                {
+                    _winEventProc = OnMuseLocationChanged;
+                }
+                _locationHook = NativeMethods.SetWinEventHook(
+                    NativeMethods.EVENT_OBJECT_LOCATIONCHANGE,
+                    NativeMethods.EVENT_OBJECT_LOCATIONCHANGE,
+                    IntPtr.Zero,
+                    _winEventProc,
+                    pid,
+                    0,
+                    NativeMethods.WINEVENT_OUTOFCONTEXT | NativeMethods.WINEVENT_SKIPOWNPROCESS);
+                if (_locationHook != IntPtr.Zero)
+                {
+                    _hookedMusePid = pid;
+                }
+                if (_kbHook == IntPtr.Zero)
+                {
+                    if (_kbHookProc == null) _kbHookProc = OnLowLevelKeyboardProc;
+                    IntPtr hMod = NativeMethods.GetModuleHandle(null);
+                    _kbHook = NativeMethods.SetWindowsHookEx(NativeMethods.WH_KEYBOARD_LL, _kbHookProc, hMod, 0);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        public static void DisposeHook()
+        {
+            if (_kbHook != IntPtr.Zero)
+            {
+                try { NativeMethods.UnhookWindowsHookEx(_kbHook); } catch { }
+                _kbHook = IntPtr.Zero;
+            }
+            if (_locationHook != IntPtr.Zero)
+            {
+                try { NativeMethods.UnhookWinEvent(_locationHook); } catch { }
+                _locationHook = IntPtr.Zero;
+                _hookedMusePid = 0;
+            }
+            RestoreLayeredIfOwned();
+        }
+
+        private static IntPtr OnLowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            try
+            {
+                if (nCode >= 0 && (wParam == (IntPtr)NativeMethods.WM_KEYDOWN || wParam == (IntPtr)NativeMethods.WM_SYSKEYDOWN))
+                {
+                    if (_hookAttachEnabled && !_suppressHookTemporarily)
+                    {
+                        NativeMethods.KBDLLHOOKSTRUCT kb = (NativeMethods.KBDLLHOOKSTRUCT)System.Runtime.InteropServices.Marshal.PtrToStructure(
+                            lParam, typeof(NativeMethods.KBDLLHOOKSTRUCT));
+                        if (kb.vkCode == NativeMethods.VK_RETURN)
+                        {
+                            bool shiftDown = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_SHIFT) & 0x8000) != 0;
+                            IntPtr qa = _cachedQaHwnd;
+                            if (shiftDown && qa != IntPtr.Zero && NativeMethods.IsWindowVisible(qa) && NativeMethods.GetForegroundWindow() == qa)
+                            {
+                                BeginShiftEnterCloak(qa);
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return NativeMethods.CallNextHookEx(_kbHook, nCode, wParam, lParam);
+        }
+
+        private static void BeginShiftEnterCloak(IntPtr qa)
+        {
+            if (Interlocked.CompareExchange(ref _shiftEnterCloakActive, 1, 0) != 0)
+            {
+                // Already cloaked (rapid Shift+Enter or key repeat): keep waiting slightly longer
+                Interlocked.Exchange(ref _lastShiftEnterMoveMs, Environment.TickCount);
+                return;
+            }
+
+            // Cloak SYNCHRONOUSLY BEFORE CallNextHookEx delivers Shift+Enter to Muse -> ZERO center flash!
+            // Keep WS_EX_LAYERED persistent (never call SWP_FRAMECHANGED mid-typing, which slices WebView2's bottom buttons!)
+            EnsureLayeredForCloak(qa);
+            NativeMethods.RECT origRect;
+            int origH = 0;
+            if (NativeMethods.GetWindowRect(qa, out origRect))
+            {
+                origH = origRect.Bottom - origRect.Top;
+            }
+            NativeMethods.SetLayeredWindowAttributes(qa, 0, 0, NativeMethods.LWA_ALPHA);
+            _suppressHookTemporarily = true;
+            Interlocked.Exchange(ref _lastShiftEnterMoveMs, Environment.TickCount);
+
+            Rectangle petRect = _hookPetRect;
+            int edgePeek = _hookEdgePeek;
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    Stopwatch sw = Stopwatch.StartNew();
+                    bool sawChange = false;
+                    int lastH = origH;
+                    long lastChangeMs = 0;
+
+                    while (sw.ElapsedMilliseconds < 180)
+                    {
+                        if (!NativeMethods.IsWindowVisible(qa)) break;
+                        NativeMethods.RECT curR;
+                        int curH = lastH;
+                        if (NativeMethods.GetWindowRect(qa, out curR))
+                        {
+                            curH = curR.Bottom - curR.Top;
+                        }
+                        bool moved = PositionQuickAccessBesidePet(qa, petRect, edgePeek, false);
+                        long nowMs = sw.ElapsedMilliseconds;
+                        if (moved || curH != lastH)
+                        {
+                            sawChange = true;
+                            lastH = curH;
+                            lastChangeMs = nowMs;
+                        }
+                        // Wait cleanly until both height and position have stopped changing for 45ms
+                        if (sawChange && (nowMs - lastChangeMs >= 45)) break;
+                        if (!sawChange && nowMs >= 75) break;
+                        Thread.Sleep(4);
+                    }
+
+                    PositionQuickAccessBesidePet(qa, petRect, edgePeek, false);
+                }
+                finally
+                {
+                    try { NativeMethods.SetLayeredWindowAttributes(qa, 0, 255, NativeMethods.LWA_ALPHA); } catch { }
+                    _suppressHookTemporarily = false;
+                    Interlocked.Exchange(ref _shiftEnterCloakActive, 0);
+                }
+            });
+        }
+
+        private static void OnMuseLocationChanged(
+            IntPtr hWinEventHook,
+            uint eventType,
+            IntPtr hwnd,
+            int idObject,
+            int idChild,
+            uint dwEventThread,
+            uint dwmsEventTime)
+        {
+            if (_inHookMove || _suppressHookTemporarily || !_hookAttachEnabled) return;
+            if (idObject != NativeMethods.OBJID_WINDOW || idChild != 0) return;
+            if (hwnd == IntPtr.Zero || hwnd != _cachedQaHwnd) return;
+            if (!NativeMethods.IsWindowVisible(hwnd)) return;
+
+            _inHookMove = true;
+            try
+            {
+                PositionQuickAccessBesidePet(hwnd, _hookPetRect, _hookEdgePeek, false);
+            }
+            finally
+            {
+                _inHookMove = false;
+            }
+        }
 
         public static void RefreshCachedQuickAccess()
         {
@@ -147,8 +383,10 @@ namespace MusePet
             // Cloak Quick Access at alpha=0 right before showing so it NEVER flashes at the screen center!
             bool cloaked = false;
             int origExStyle = 0;
+            UpdateAnchorState(attachToPet, petVisibleRect, edgePeek);
             if (attachToPet && qaBefore != IntPtr.Zero && !qaWasVisible)
             {
+                _suppressHookTemporarily = true;
                 origExStyle = NativeMethods.GetWindowLong(qaBefore, NativeMethods.GWL_EXSTYLE);
                 NativeMethods.SetWindowLong(qaBefore, NativeMethods.GWL_EXSTYLE, origExStyle | NativeMethods.WS_EX_LAYERED);
                 NativeMethods.SetLayeredWindowAttributes(qaBefore, 0, 0, NativeMethods.LWA_ALPHA);
@@ -209,6 +447,7 @@ namespace MusePet
                                 }
                                 RestoreWindowStyle(cloakedHwnd, origExStyle);
                                 cloaked = false;
+                                _suppressHookTemporarily = false;
                             }
 
                             if (revealed && nowMs - lastMoveMs >= 260)
@@ -239,6 +478,7 @@ namespace MusePet
                 }
                 finally
                 {
+                    _suppressHookTemporarily = false;
                     if (cloaked && cloakedHwnd != IntPtr.Zero)
                     {
                         RestoreWindowStyle(cloakedHwnd, origExStyle);
