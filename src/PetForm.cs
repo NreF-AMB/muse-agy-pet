@@ -486,6 +486,8 @@ namespace MusePet
             try { NativeMethods.timeBeginPeriod(1); } catch { }
             ApplyTopMost();
             OnMusePollTick(null, EventArgs.Empty);
+            MuseBridge.UpdateAnchorState(_cfg.AttachChatToPet, GetVisiblePetRect(), _edgePeek);
+            MuseBridge.EnsureLocationHook();
             RenderFrame();
             _running = true;
             _renderThread = new Thread(RenderPacingLoop);
@@ -1733,11 +1735,16 @@ namespace MusePet
                 }
             }
 
-            if (_isDragging && _cfg.AttachChatToPet && (now - _lastQaFollowTime >= 0.010))
+            MuseBridge.UpdateAnchorState(_cfg.AttachChatToPet && !_hiddenByUser && !_hiddenByFullscreen, GetVisiblePetRect(), _isDragging ? 0 : _edgePeek);
+            if (_cfg.AttachChatToPet && !_hiddenByUser && !_hiddenByFullscreen)
             {
-                // Throttle async WinUI chat follow to ~100 Hz while the pet itself glides at ~240 Hz!
-                _lastQaFollowTime = now;
-                MuseBridge.FollowPetIfOpen(GetVisiblePetRect(), 0, true);
+                // Keep instant hook + fallback poll synced (100 Hz while dragging, ~10 Hz safety check when stationary)
+                double qaInterval = _isDragging ? 0.010 : 0.100;
+                if (now - _lastQaFollowTime >= qaInterval)
+                {
+                    _lastQaFollowTime = now;
+                    MuseBridge.FollowPetIfOpen(GetVisiblePetRect(), _isDragging ? 0 : _edgePeek, true);
+                }
             }
 
             _bubble.UpdateAnchor(GetHeadAnchor(), GetPetBottomY());
@@ -1802,6 +1809,10 @@ namespace MusePet
                 try
                 {
                     next = MuseBridge.QueryState(out act);
+                    if (next != MuseState.NotRunning)
+                    {
+                        MuseBridge.RefreshCachedQuickAccess();
+                    }
                 }
                 catch
                 {
@@ -1832,6 +1843,10 @@ namespace MusePet
             bool becameBusy = (_museState != MuseState.Busy && next == MuseState.Busy);
             _museState = next;
             _museActivity = act;
+            if (_museState != MuseState.NotRunning)
+            {
+                MuseBridge.EnsureLocationHook();
+            }
 
             if (_trayIcon != null)
             {
@@ -2652,6 +2667,7 @@ namespace MusePet
             if (disposing)
             {
                 _running = false;
+                MuseBridge.DisposeHook();
                 try { NativeMethods.timeEndPeriod(1); } catch { }
                 if (_animTimer != null) _animTimer.Dispose();
                 if (_fullscreenTimer != null) _fullscreenTimer.Dispose();
