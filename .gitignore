@@ -1,5 +1,7 @@
-# Runtime local settings
+# Runtime local settings & chat history
 config.json
+agy_history.json
+*.tmp
 
 # Optional local compiled binaries (blocked if unsigned on Smart App Control)
 *.exe

@@ -7,22 +7,27 @@ using System.Windows.Forms;
 
 namespace MusePet
 {
+    internal class PetTheme
+    {
+        public static bool IsPurple { get; set; }
+    }
+
     internal class PetColorTable : ProfessionalColorTable
     {
-        public override Color ToolStripDropDownBackground { get { return Color.FromArgb(255, 249, 238); } }
-        public override Color ImageMarginGradientBegin { get { return Color.FromArgb(255, 244, 224); } }
-        public override Color ImageMarginGradientMiddle { get { return Color.FromArgb(255, 244, 224); } }
-        public override Color ImageMarginGradientEnd { get { return Color.FromArgb(255, 244, 224); } }
-        public override Color MenuBorder { get { return Color.FromArgb(196, 154, 108); } }
-        public override Color MenuItemBorder { get { return Color.FromArgb(218, 165, 92); } }
-        public override Color MenuItemSelected { get { return Color.FromArgb(250, 232, 198); } }
-        public override Color MenuItemSelectedGradientBegin { get { return Color.FromArgb(252, 236, 204); } }
-        public override Color MenuItemSelectedGradientEnd { get { return Color.FromArgb(245, 220, 178); } }
-        public override Color SeparatorDark { get { return Color.FromArgb(224, 198, 164); } }
-        public override Color SeparatorLight { get { return Color.FromArgb(255, 250, 240); } }
-        public override Color CheckBackground { get { return Color.FromArgb(245, 209, 146); } }
-        public override Color CheckSelectedBackground { get { return Color.FromArgb(238, 190, 112); } }
-        public override Color CheckPressedBackground { get { return Color.FromArgb(230, 178, 96); } }
+        public override Color ToolStripDropDownBackground { get { return PetTheme.IsPurple ? Color.FromArgb(246, 241, 255) : Color.FromArgb(255, 249, 238); } }
+        public override Color ImageMarginGradientBegin { get { return PetTheme.IsPurple ? Color.FromArgb(236, 227, 255) : Color.FromArgb(255, 244, 224); } }
+        public override Color ImageMarginGradientMiddle { get { return PetTheme.IsPurple ? Color.FromArgb(236, 227, 255) : Color.FromArgb(255, 244, 224); } }
+        public override Color ImageMarginGradientEnd { get { return PetTheme.IsPurple ? Color.FromArgb(236, 227, 255) : Color.FromArgb(255, 244, 224); } }
+        public override Color MenuBorder { get { return PetTheme.IsPurple ? Color.FromArgb(142, 110, 214) : Color.FromArgb(196, 154, 108); } }
+        public override Color MenuItemBorder { get { return PetTheme.IsPurple ? Color.FromArgb(148, 112, 230) : Color.FromArgb(218, 165, 92); } }
+        public override Color MenuItemSelected { get { return PetTheme.IsPurple ? Color.FromArgb(223, 209, 255) : Color.FromArgb(250, 232, 198); } }
+        public override Color MenuItemSelectedGradientBegin { get { return PetTheme.IsPurple ? Color.FromArgb(230, 218, 255) : Color.FromArgb(252, 236, 204); } }
+        public override Color MenuItemSelectedGradientEnd { get { return PetTheme.IsPurple ? Color.FromArgb(214, 196, 255) : Color.FromArgb(245, 220, 178); } }
+        public override Color SeparatorDark { get { return PetTheme.IsPurple ? Color.FromArgb(202, 184, 238) : Color.FromArgb(224, 198, 164); } }
+        public override Color SeparatorLight { get { return PetTheme.IsPurple ? Color.FromArgb(250, 247, 255) : Color.FromArgb(255, 250, 240); } }
+        public override Color CheckBackground { get { return PetTheme.IsPurple ? Color.FromArgb(198, 172, 252) : Color.FromArgb(245, 209, 146); } }
+        public override Color CheckSelectedBackground { get { return PetTheme.IsPurple ? Color.FromArgb(182, 150, 248) : Color.FromArgb(238, 190, 112); } }
+        public override Color CheckPressedBackground { get { return PetTheme.IsPurple ? Color.FromArgb(166, 130, 244) : Color.FromArgb(230, 178, 96); } }
     }
 
     internal class PetMenuRenderer : ToolStripProfessionalRenderer
@@ -34,15 +39,21 @@ namespace MusePet
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
-            e.TextColor = e.Item.Enabled ? Color.FromArgb(74, 46, 29) : Color.FromArgb(165, 138, 116);
+            if (PetTheme.IsPurple)
+                e.TextColor = e.Item.Enabled ? Color.FromArgb(45, 31, 79) : Color.FromArgb(148, 134, 178);
+            else
+                e.TextColor = e.Item.Enabled ? Color.FromArgb(74, 46, 29) : Color.FromArgb(165, 138, 116);
             base.OnRenderItemText(e);
         }
 
         protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
         {
             Rectangle r = new Rectangle(e.ImageRectangle.Left - 1, e.ImageRectangle.Top - 1, e.ImageRectangle.Width + 2, e.ImageRectangle.Height + 2);
-            using (SolidBrush bg = new SolidBrush(Color.FromArgb(244, 198, 120)))
-            using (Pen border = new Pen(Color.FromArgb(196, 132, 58), 1f))
+            Color bgC = PetTheme.IsPurple ? Color.FromArgb(182, 150, 248) : Color.FromArgb(244, 198, 120);
+            Color bdC = PetTheme.IsPurple ? Color.FromArgb(118, 82, 198) : Color.FromArgb(196, 132, 58);
+            Color ckC = PetTheme.IsPurple ? Color.FromArgb(45, 31, 79) : Color.FromArgb(92, 52, 24);
+            using (SolidBrush bg = new SolidBrush(bgC))
+            using (Pen border = new Pen(bdC, 1f))
             {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 using (GraphicsPath gp = BubbleWindow.RoundedRect(r, 4))
@@ -51,7 +62,7 @@ namespace MusePet
                     e.Graphics.DrawPath(border, gp);
                 }
             }
-            using (Pen check = new Pen(Color.FromArgb(92, 52, 24), 2f))
+            using (Pen check = new Pen(ckC, 2f))
             {
                 check.StartCap = LineCap.Round;
                 check.EndCap = LineCap.Round;
@@ -80,6 +91,7 @@ namespace MusePet
         private SizeF _cachedTextSize;
         private bool _cachedTailOnBottom = true;
         private int _cachedTailOffsetX = 0;
+        private bool _cachedPurple = false;
         private int _lastWinX = int.MinValue;
         private int _lastWinY = int.MinValue;
         private byte _lastAlpha = 0;
@@ -225,7 +237,8 @@ namespace MusePet
 
             byte alpha = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(alphaFactor * 255)));
 
-            bool needRedraw = (_cachedBmp == null || _cachedTailOnBottom != _tailOnBottom || _cachedTailOffsetX != _tailOffsetX);
+            bool isPurple = PetTheme.IsPurple;
+            bool needRedraw = (_cachedBmp == null || _cachedTailOnBottom != _tailOnBottom || _cachedTailOffsetX != _tailOffsetX || _cachedPurple != isPurple);
             if (!needRedraw && winX == _lastWinX && winY == _lastWinY && alpha == _lastAlpha)
             {
                 return;
@@ -249,52 +262,53 @@ namespace MusePet
                     int tailCenterX = bx + bodyW / 2 + _tailOffsetX;
                     using (GraphicsPath bubblePath = BuildBubblePath(bodyRect, radius, tailCenterX, tailH, _tailOnBottom))
                     {
-                        // Soft warm shadow
+                        // Soft shadow
                         using (Matrix m = new Matrix())
                         {
                             m.Translate(0, 2);
                             using (GraphicsPath shPath = (GraphicsPath)bubblePath.Clone())
                             {
                                 shPath.Transform(m);
-                                using (SolidBrush shBrush = new SolidBrush(Color.FromArgb(46, 72, 42, 20)))
+                                Color shCol = isPurple ? Color.FromArgb(52, 46, 26, 92) : Color.FromArgb(46, 72, 42, 20);
+                                using (SolidBrush shBrush = new SolidBrush(shCol))
                                 {
                                     g.FillPath(shBrush, shPath);
                                 }
                             }
                         }
 
-                        // Cream owl-maid fill
-                        using (LinearGradientBrush bg = new LinearGradientBrush(
-                            bodyRect,
-                            Color.FromArgb(252, 255, 251, 243),
-                            Color.FromArgb(252, 253, 242, 222),
-                            LinearGradientMode.Vertical))
+                        Color topBg = isPurple ? Color.FromArgb(252, 251, 248, 255) : Color.FromArgb(252, 255, 251, 243);
+                        Color botBg = isPurple ? Color.FromArgb(252, 236, 227, 255) : Color.FromArgb(252, 253, 242, 222);
+                        using (LinearGradientBrush bg = new LinearGradientBrush(bodyRect, topBg, botBg, LinearGradientMode.Vertical))
                         {
                             g.FillPath(bg, bubblePath);
                         }
 
-                        // Chocolate border
-                        using (Pen border = new Pen(Color.FromArgb(235, 118, 72, 42), 2.0f))
+                        Color bdCol = isPurple ? Color.FromArgb(235, 110, 78, 192) : Color.FromArgb(235, 118, 72, 42);
+                        using (Pen border = new Pen(bdCol, 2.0f))
                         {
                             border.LineJoin = LineJoin.Round;
                             g.DrawPath(border, bubblePath);
                         }
                     }
 
-                    // Small gold accent dot top-left inside corner
-                    using (SolidBrush dot = new SolidBrush(Color.FromArgb(160, 232, 168, 72)))
+                    // Small accent dot top-left inside corner
+                    Color dotCol = isPurple ? Color.FromArgb(180, 162, 112, 255) : Color.FromArgb(160, 232, 168, 72);
+                    using (SolidBrush dot = new SolidBrush(dotCol))
                     {
                         g.FillEllipse(dot, bx + 7, by + 6, 4, 4);
                     }
 
                     RectangleF textRect = new RectangleF(bx + padX, by + padY, textSize.Width + 4, textSize.Height + 2);
-                    using (SolidBrush textBrush = new SolidBrush(Color.FromArgb(74, 46, 29)))
+                    Color txtCol = isPurple ? Color.FromArgb(45, 31, 79) : Color.FromArgb(74, 46, 29);
+                    using (SolidBrush textBrush = new SolidBrush(txtCol))
                     {
                         g.DrawString(_text, _font, textBrush, textRect);
                     }
                 }
                 _cachedTailOnBottom = _tailOnBottom;
                 _cachedTailOffsetX = _tailOffsetX;
+                _cachedPurple = isPurple;
             }
 
             if (needRedraw || alpha != _lastAlpha)

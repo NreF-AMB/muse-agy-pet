@@ -363,6 +363,48 @@ namespace MusePet
             }
         }
 
+        public static bool OpenAntigravity()
+        {
+            try
+            {
+                Process[] procs = Process.GetProcessesByName("Antigravity");
+                IntPtr target = IntPtr.Zero;
+                if (procs != null)
+                {
+                    for (int i = 0; i < procs.Length; i++)
+                    {
+                        if (procs[i].MainWindowHandle != IntPtr.Zero && target == IntPtr.Zero)
+                        {
+                            target = procs[i].MainWindowHandle;
+                        }
+                        procs[i].Dispose();
+                    }
+                }
+                if (target != IntPtr.Zero)
+                {
+                    if (NativeMethods.IsIconic(target))
+                    {
+                        NativeMethods.ShowWindow(target, NativeMethods.SW_RESTORE);
+                    }
+                    else
+                    {
+                        NativeMethods.ShowWindow(target, NativeMethods.SW_SHOW);
+                    }
+                    NativeMethods.SetForegroundWindow(target);
+                    return true;
+                }
+
+                ProcessStartInfo psi = new ProcessStartInfo("antigravity://");
+                psi.UseShellExecute = true;
+                Process.Start(psi);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static bool TriggerQuickChat(out bool launchedMain, bool attachToPet, Rectangle petVisibleRect, int edgePeek)
         {
             launchedMain = false;

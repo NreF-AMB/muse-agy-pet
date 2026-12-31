@@ -21,6 +21,9 @@ namespace MusePet
         public bool IdleBubbles { get; set; }
         public string ClickAction { get; set; } // "quick", "main", "poke"
         public string CustomImagePath { get; set; }
+        public string ActiveCharacter { get; set; } // "muse", "agy"
+        public string AgyModel { get; set; } // "gemini-helium", "gemini-4-hydrogen", "auto"
+        public string AgyEffort { get; set; } // "low", "medium", "high", "xhigh"
 
         public PetConfig()
         {
@@ -38,6 +41,9 @@ namespace MusePet
             IdleBubbles = true;
             ClickAction = "quick";
             CustomImagePath = "";
+            ActiveCharacter = "muse";
+            AgyModel = "gemini-helium";
+            AgyEffort = "high";
         }
 
         private static string _baseDirOverride;
@@ -77,6 +83,9 @@ namespace MusePet
                         if (cfg.EdgePeekMargin < 0 || cfg.EdgePeekMargin > 120) cfg.EdgePeekMargin = 15;
                         if (cfg.OpacityPercent < 30 || cfg.OpacityPercent > 100) cfg.OpacityPercent = 100;
                         if (string.IsNullOrEmpty(cfg.ClickAction)) cfg.ClickAction = "quick";
+                        if (string.IsNullOrEmpty(cfg.ActiveCharacter)) cfg.ActiveCharacter = "muse";
+                        if (string.IsNullOrEmpty(cfg.AgyModel)) cfg.AgyModel = "gemini-helium";
+                        if (string.IsNullOrEmpty(cfg.AgyEffort)) cfg.AgyEffort = "high";
                         return cfg;
                     }
                 }

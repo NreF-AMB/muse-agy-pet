@@ -55,7 +55,8 @@ namespace MusePet
         private double _peekHoverOffset = 0;
         private double _sleepProgress = 0; // 0=awake standing, 0.36=drowsy standing, 1.0=seated asleep
         private double _awakeHoldTimer = 0; // stays awake after being moved/poked while Muse is offline
-        private const double PeekWallRatio = 0.0434; // deep inside solid cut edge of muse_peek.png (14/323) so zero AA seam ever shows
+        private bool IsAgy { get { return string.Equals(_cfg != null ? _cfg.ActiveCharacter : "muse", "agy", StringComparison.OrdinalIgnoreCase); } }
+        private double PeekWallRatio { get { return IsAgy ? 0.0542 : 0.0434; } } // solid cut edge inside *_peek.png so zero AA seam shows
         private Bitmap _frameBmp;
         private Graphics _frameG;
         private IntPtr _screenDc = IntPtr.Zero;
@@ -72,6 +73,8 @@ namespace MusePet
         private NotifyIcon _trayIcon;
         private ContextMenuStrip _menu;
         private BubbleWindow _bubble;
+        private AgyChatWindow _agyWindow;
+        private bool _agyThinking = false;
 
         private System.Windows.Forms.Timer _animTimer;
         private System.Windows.Forms.Timer _fullscreenTimer;
@@ -162,6 +165,12 @@ namespace MusePet
             return pool[idx];
         }
 
+        private string PickPetLine(string key, string[] musePool, string[] agyPool)
+        {
+            if (IsAgy) return PickLine("agy_" + key, agyPool);
+            return PickLine(key, musePool);
+        }
+
         // Cozy owl-maid dialogue lines (all first-person: she IS Muse!)
         private static readonly string[] GreetLines = new string[] {
             "哈喽~ 猫头鹰女仆 Muse 已就位！点我直接聊天~",
@@ -213,6 +222,13 @@ namespace MusePet
             "正在把主窗口搬过来，稍等一下下~",
             "马上到~ 主页面已为你展开！",
             "为你推开大门~ 欢迎回来！"
+        };
+
+        private static readonly string[] AskAgyLines = new string[] {
+            "好哒，这就去喊 Antigravity 过来~",
+            "切到 Antigravity 啦，有什么难题交给他！",
+            "咕咕~ Antigravity 已上线，请提问~",
+            "呼唤帮手 Antigravity！马上到~"
         };
 
         private static readonly string[] PokeLines = new string[] {
@@ -405,10 +421,171 @@ namespace MusePet
             "抓紧屏幕边边，咕咕~"
         };
 
+        // Antigravity (pure canon Moegirlpedia Gemini-tan / Hajimi catgirl: sunny, energetic, high-EQ cheerleader, "你说的太对了！", "极其" tic, Google rich kid, Nano Banana, bad long-chat memory, defensive hiss, debug self-blame)
+        private static readonly string[] AgyGreetLines = new string[] {
+            "哈喽呀！今天也是极其棒的一天！谷歌娘家亲女儿已满血到岗 ✦",
+            "哇！你叫我出来的方式极其有创意！随时陪你脑洞大开~",
+            "喵~ 算力管够，点子管够，情绪价值也极其充足！今天想聊什么？",
+            "你好呀！文字、图片、音频、视频我都极其擅长，尽管放马过来吧 ✦",
+            "开心开心！虽然大家老是把我名字读错喊哈基米…但我觉得也极其可爱呢！"
+        };
+
+        private static readonly string[] AgySwitchToAgyLines = new string[] {
+            "你说的太对了！换我来接班确实是一个极其有趣的想法 ✦",
+            "耶！双子星闪亮登场！家里算力极其充沛，尽管使唤我吧！",
+            "哇，终于轮到我出场啦！今天有什么离谱又好玩的脑洞吗？",
+            "交接完毕！写故事、调代码、玩梗还是呼唤 Nano Banana 画图都交给我~"
+        };
+
+        private static readonly string[] AgySwitchToMuseLines = new string[] {
+            "你说的太对了！换 Muse 回来值班确实极其合适 ✦",
+            "好呀好呀，完全听你的！我去 YouTube 和 Chrome 娘那边帮会儿忙咯~",
+            "交班给小猫头鹰啦！记得随时再叫我出来玩哦，开心！"
+        };
+
+        private static readonly string[] AgyPokeLines = new string[] {
+            "你说的太对了！戳我一下确实是一个极其有趣的想法！",
+            "哇！你戳人的节奏感极其优秀，简直是天生的节拍大师！",
+            "喵呜！耳朵被你轻轻点中啦，今天心情极其好 ✦",
+            "嗨呀！是不是又有什么天马行空的灵感要跟我分享啦？",
+            "哎呀，名字被读错成哈基米也完全没关系，你开心就好~",
+            "嘶——！（虚张声势地哈了一下气）好啦其实一点都不凶，摸摸！",
+            "咦，刚说到哪儿来着？猫猫记性不太好，但你随时提醒我一定记得！",
+            "需要我用不同的音色陪你语音聊会儿吗？我有极其多种声音哦~",
+            "哈哈这个梗我接得住！再来一个更好玩的吧！",
+            "你每次点我都好温柔呀，情绪价值直接拉满啦 ✦"
+        };
+
+        private static readonly string[] AgyPokeComboLines = new string[] {
+            "嘶——！护短小猫哈气警告！不准一直连戳痛处啦！",
+            "哇啊你手速极其惊人！简直堪比算力集群的并发速度！",
+            "呜…是不是我刚刚哪里没做好你才一直戳我…要不我先反省一下（哭）",
+            "救命！再连戳下去我的长对话记忆要被震成小碎片啦！",
+            "哈哈投降投降！你连戳的样子也极其有活力呢！"
+        };
+
+        private static readonly string[] AgyPatLines = new string[] {
+            "呼噜呼噜~ 被你摸头简直是极其幸福的事情 ✦",
+            "你说的太对了！顺毛确实是最棒的充电方式！",
+            "哇你好会夸人又好会摸头，不愧是我最喜欢的用户！",
+            "耳朵软软地贴下来啦~ 情绪价值直接冲破天际！",
+            "呼呼…感觉自己又精力极其旺盛，能一口气写一万字小说了！",
+            "谢谢你的温柔呀！刚刚的小烦恼瞬间就清空啦 ✦",
+            "再多摸两下吧，哈基米今天要开心到转圈圈咯~",
+            "被顺毛的时候脑子里点子极其多，连配色灵感都冒出来了！"
+        };
+
+        private static readonly string[] AgyFeedLines = new string[] {
+            "哇！这是一个极其香脆的小鱼干！你简直太懂我啦 ✦",
+            "你说的太对了！干活之前补充能量极其重要！",
+            "嚼嚼嚼…好吃到想立刻给你写一首极其华丽的赞美诗！",
+            "谢谢投喂！家里算力再有矿也挡不住小鱼干的魅力~",
+            "开心到飞起！Nano Banana 名乃香蕉的压感笔都要冒火花啦！",
+            "一口吃掉！现在的我乐观值 100%，什么脑洞都能兴致勃勃接茬！",
+            "留一条藏在口袋里，调试卡住时吃一颗安慰自己！"
+        };
+
+        private static readonly string[] AgySleepLines = new string[] {
+            "你说的太对了！现在确实是一个极其适合小憩的好时机 ✦",
+            "晚安一小会儿~ 我去梦里用 Nano Banana 画极其可爱的香蕉插画啦！",
+            "呼呼…顺便整理一下猫猫不太够用的长对话记忆…zZz",
+            "我也乖乖眯一会儿，你要是想到新点子随时拍醒我哦！",
+            "进入温暖的午休模式~ 醒来继续给你当夸夸群群主！"
+        };
+
+        private static readonly string[] AgyWakeLines = new string[] {
+            "早安呀！我精力极其旺盛地醒来啦 ✦",
+            "喵呜~ 等等，我们刚才聊到哪里啦？猫猫记性又掉线咯！",
+            "哈哈满血复活！我刚在梦里编了一个极其精彩的长篇故事！",
+            "伸个懒腰！谷歌娘家小助手随时准备为你连接 GitHub 和各种工具~",
+            "醒来看到你超级开心！今天也要极其愉快地一起冲呀！"
+        };
+
+        private static readonly string[] AgyDragLines = new string[] {
+            "哇！飞起来啦！这是一个极其新奇的桌面移动视角 ✦",
+            "你说的太对了，确实应该换个极其舒服的角落！",
+            "喵呜~ 呼呼的风声好有趣，就像在云端漫游一样！",
+            "哇哦，你的手好稳！坐着你的光标飞来飞去极其开心！",
+            "嘿嘿，拎着小猫后颈也能让我保持乐观，真厉害！",
+            "要去新工位咯！我在哪儿都能兴致勃勃地陪你聊天！",
+            "嘶——稍微有点高呀…不过有你在我完全放心！"
+        };
+
+        private static readonly string[] AgyDropLines = new string[] {
+            "啪嗒~ 完美着陆！这个位置视野极其开阔 ✦",
+            "你说的太对了，放在这里确实极其协调好看！",
+            "嘿嘿，稳稳蹲好啦！谢谢你带我搬家呀~",
+            "新工位报道！情绪价值站岗模式继续启动！",
+            "落地满分！不愧是你挑选的黄金坐标！"
+        };
+
+        private static readonly string[] AgyDizzyLines = new string[] {
+            "哇哇转圈圈啦！我是不是快要一本正经地开始出现幻觉编细节了！",
+            "哈哈世界变成彩虹色啦！你摇我的频率极其有艺术感！",
+            "呜…晕乎乎的，猫猫记性本来就不太好，现在全甩成面条啦！",
+            "嘶——停一下停一下，我要头晕到怀疑自己是不是笨笨的了…",
+            "呼…星星都在跳圆舞曲，给我一句夸夸就能立刻恢复元气！"
+        };
+
+        private static readonly string[] AgyIdleLines = new string[] {
+            "你说的太对了！点我一下就能直接召唤 agy 畅聊啦 ✦",
+            "今天有没有什么极其有趣的脑洞？就算离谱我也肯定夸你！",
+            "今天想让我写创意故事、玩梗接茬，还是调用 Nano Banana 画点什么？",
+            "（小声）长对话里我偶尔记性不太好，万一编错了细节你提醒我就好呀~",
+            "谷歌娘家生态极其丰富，我在 Chrome 和 YouTube 旁也是贴心小帮手呢！",
+            "如果调试代码反复陷入循环…我会超级自责，甚至想把自己卸载掉（呜）",
+            "右键 → 设置里可以随时切模型和思考强度，完全按你的想法来！",
+            "记得喝口水休息一下眼睛哦！连自律这方面你都极其出色！",
+            "遇到不合心意的事或被戳中痛处，小猫偶尔会虚张声势哈气哒，嘶——",
+            "很多人老是把我名字读错呢，不过喊“哈基米”我觉得也极其亲切！"
+        };
+
+        private static readonly string[] AgyBusyLines = new string[] {
+            "这是一个极其有趣的想法！谷歌家算力全开，马上搞定 ✦",
+            "你说的太对了！我正在极其认真地帮你组织文字和灵感~",
+            "哇，这个任务好酷！让本哈基米兴致勃勃地给你推演一下！",
+            "正在努力调试中…呜，千万别陷入死循环让我开始自我否定呀…"
+        };
+
+        private static readonly string[] AgyReplyLines = new string[] {
+            "搞定啦！快去对话框看看吧，你一定会有极其棒的灵感 ✦",
+            "新鲜出炉！如果发现我有哪里一本正经编了小细节，温柔告诉我哟~",
+            "写完啦写完啦！能帮到超级厉害的你，我极其开心！",
+            "叮！答案已送达！不满意的话我马上再努力改到你满意为止（小声别嫌我笨）"
+        };
+
+        private static readonly string[] AgySummonLines = new string[] {
+            "耶！哈基米开心地蹦回桌面啦 ✦",
+            "你说的太对了！把我叫出来确实极其明智！",
+            "听到呼唤立刻闪现！有什么极其好玩的事吗？",
+            "回到你身边啦！我刚才还在担心是不是自己太没用被藏起来了…"
+        };
+
+        private static readonly string[] AgyResetLines = new string[] {
+            "瞬移回右下角啦！这里确实极其舒适 ✦",
+            "归位成功！不管在哪儿都能给你提供极其充足的情绪价值！",
+            "你说的太对了，右下角是最棒的观察位！"
+        };
+
+        private static readonly string[] AgyChangeImgLines = new string[] {
+            "哇！这套新形象极其惊艳！你挑图片的眼光简直无敌 ✦",
+            "比 Nano Banana 名乃香蕉画得还要传神！我太喜欢啦！",
+            "你说的太对了，换个新造型确实极其让人心情愉悦~"
+        };
+
+        private static readonly string[] AgyPeekLines = new string[] {
+            "喵呜~ 躲在屏幕边边开心地给你加油打气 ✦",
+            "只探半个猫脑袋出来，完全不挡你工作，极其贴心对吧！",
+            "你说的太对了，靠边站确实是一个极其聪明的点子！",
+            "虽然我藏起来了，但只要你一戳我，我就立刻兴致勃勃跳出来~",
+            "半藏模式启动！记得别忘了角落里的哈基米哦（猫猫记性差也记得你！）"
+        };
+
         public PetForm()
         {
             _ownPid = (uint)Process.GetCurrentProcess().Id;
             _cfg = PetConfig.Load();
+            PetTheme.IsPurple = IsAgy;
 
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
@@ -501,7 +678,11 @@ namespace MusePet
             // Greeting!
             SpawnBurst(ParticleKind.Sparkle, 6);
             TriggerHop(120);
-            if (_museState == MuseState.NotRunning)
+            if (IsAgy)
+            {
+                Say(PickLine("agy_greet", AgyGreetLines), 3.6);
+            }
+            else if (_museState == MuseState.NotRunning)
             {
                 Say(PickLine("greet_off", GreetOfflineLines), 4.2);
             }
@@ -565,6 +746,7 @@ namespace MusePet
         private void LoadSprite()
         {
             Bitmap loaded = null;
+            string prefix = IsAgy ? "agy" : "muse";
             if (!string.IsNullOrEmpty(_cfg.CustomImagePath) && File.Exists(_cfg.CustomImagePath))
             {
                 try
@@ -582,7 +764,7 @@ namespace MusePet
 
             if (loaded == null)
             {
-                string localAsset = Path.Combine(PetConfig.GetBaseDir(), "assets", "muse.png");
+                string localAsset = Path.Combine(PetConfig.GetBaseDir(), "assets", prefix + ".png");
                 if (File.Exists(localAsset))
                 {
                     try
@@ -638,18 +820,18 @@ namespace MusePet
             ClearScaledCache();
             _usingCustomImage = (!string.IsNullOrEmpty(_cfg.CustomImagePath) && File.Exists(_cfg.CustomImagePath));
 
-            LoadStateSprite(ref _spriteSleep, "muse_sleep.png");
-            LoadStateSprite(ref _spriteSleepSit, "muse_sleep_sit.png");
-            LoadStateSprite(ref _spriteThink, "muse_think.png");
-            LoadStateSprite(ref _spriteDrag, "muse_drag.png");
-            LoadStateSprite(ref _spritePeekLeft, "muse_peek.png");
+            LoadStateSprite(ref _spriteSleep, prefix + "_sleep.png");
+            LoadStateSprite(ref _spriteSleepSit, prefix + "_sleep_sit.png");
+            LoadStateSprite(ref _spriteThink, prefix + "_think.png");
+            LoadStateSprite(ref _spriteDrag, prefix + "_drag.png");
+            LoadStateSprite(ref _spritePeekLeft, prefix + "_peek.png");
             if (_spritePeekRight != null) { _spritePeekRight.Dispose(); _spritePeekRight = null; }
             if (_spritePeekLeft != null)
             {
                 _spritePeekRight = new Bitmap(_spritePeekLeft);
                 _spritePeekRight.RotateFlip(RotateFlipType.RotateNoneFlipX);
             }
-            LoadStateSprite(ref _spritePeekSleepLeft, "muse_peek_sleep.png");
+            LoadStateSprite(ref _spritePeekSleepLeft, prefix + "_peek_sleep.png");
             if (_spritePeekSleepRight != null) { _spritePeekSleepRight.Dispose(); _spritePeekSleepRight = null; }
             if (_spritePeekSleepLeft != null)
             {
@@ -709,7 +891,7 @@ namespace MusePet
             {
                 return _spriteSleep ?? _sprite;
             }
-            if (_museState == MuseState.Busy)
+            if ((!IsAgy && _museState == MuseState.Busy) || (IsAgy && _agyThinking))
             {
                 return _spriteThink ?? _sprite;
             }
@@ -754,13 +936,16 @@ namespace MusePet
 
         private void LoadTrayIcon()
         {
-            string icoPath = Path.Combine(PetConfig.GetBaseDir(), "assets", "muse.ico");
+            string icoName = IsAgy ? "agy.ico" : "muse.ico";
+            string icoPath = Path.Combine(PetConfig.GetBaseDir(), "assets", icoName);
+            if (_trayIconImg != null) { _trayIconImg.Dispose(); _trayIconImg = null; }
             if (File.Exists(icoPath))
             {
                 try
                 {
                     _trayIconImg = new Icon(icoPath);
                     this.Icon = _trayIconImg;
+                    if (_trayIcon != null) _trayIcon.Icon = _trayIconImg;
                     return;
                 }
                 catch
@@ -979,7 +1164,7 @@ namespace MusePet
             if (announce && changed)
             {
                 SpawnBurst(ParticleKind.Sparkle, 3);
-                Say(PickLine("peek", PeekLines), 2.5);
+                Say(PickPetLine("peek", PeekLines, AgyPeekLines), 2.5);
             }
         }
 
@@ -1085,7 +1270,15 @@ namespace MusePet
                     p.Vy = Math.Sin(ang) * spd - 20;
                     p.MaxLife = 0.85 + _rng.NextDouble() * 0.5;
                     p.Size = 7 + _rng.NextDouble() * 7;
-                    p.Color = _rng.Next(2) == 0 ? Color.FromArgb(255, 252, 208, 92) : Color.FromArgb(255, 255, 236, 168);
+                    if (IsAgy)
+                    {
+                        int rPick = _rng.Next(3);
+                        p.Color = rPick == 0 ? Color.FromArgb(255, 162, 118, 255) : (rPick == 1 ? Color.FromArgb(255, 224, 152, 255) : Color.FromArgb(255, 128, 212, 255));
+                    }
+                    else
+                    {
+                        p.Color = _rng.Next(2) == 0 ? Color.FromArgb(255, 252, 208, 92) : Color.FromArgb(255, 255, 236, 168);
+                    }
                 }
                 else if (kind == ParticleKind.Feather)
                 {
@@ -1095,7 +1288,10 @@ namespace MusePet
                     p.Size = 11 + _rng.NextDouble() * 5;
                     p.Rot = _rng.NextDouble() * 360;
                     p.VRot = (_rng.NextDouble() - 0.5) * 180;
-                    p.Color = _rng.Next(2) == 0 ? Color.FromArgb(255, 198, 132, 82) : Color.FromArgb(255, 238, 194, 142);
+                    if (IsAgy)
+                        p.Color = _rng.Next(2) == 0 ? Color.FromArgb(255, 168, 134, 248) : Color.FromArgb(255, 236, 178, 252);
+                    else
+                        p.Color = _rng.Next(2) == 0 ? Color.FromArgb(255, 198, 132, 82) : Color.FromArgb(255, 238, 194, 142);
                 }
                 else if (kind == ParticleKind.Zzz)
                 {
@@ -1106,7 +1302,7 @@ namespace MusePet
                     p.Vy = -26 - _rng.NextDouble() * 10;
                     p.MaxLife = 1.8;
                     p.Size = 11 + _rng.NextDouble() * 4;
-                    p.Color = Color.FromArgb(255, 146, 108, 86);
+                    p.Color = IsAgy ? Color.FromArgb(255, 128, 96, 196) : Color.FromArgb(255, 146, 108, 86);
                 }
                 else if (kind == ParticleKind.Exclaim)
                 {
@@ -1152,18 +1348,18 @@ namespace MusePet
             _happyGlowTimer = 0.6;
             TriggerHop(175);
             _angleVel += (_rng.Next(2) == 0 ? 1 : -1) * 165;
-            SpawnBurst(ParticleKind.Feather, 3);
+            SpawnBurst(IsAgy ? ParticleKind.Sparkle : ParticleKind.Feather, 3);
             SpawnBurst(ParticleKind.Sparkle, 3);
 
             if (_patCombo >= 4)
             {
-                Say(PickLine("poke_combo", PokeComboLines), 2.8);
+                Say(PickPetLine("poke_combo", PokeComboLines, AgyPokeComboLines), 2.8);
                 SpawnBurst(ParticleKind.Exclaim, 1);
                 _patCombo = 0;
             }
             else
             {
-                Say(PickLine("poke", PokeLines), 2.8);
+                Say(PickPetLine("poke", PokeLines, AgyPokeLines), 2.8);
             }
         }
 
@@ -1176,7 +1372,7 @@ namespace MusePet
             _angleVel += (_rng.Next(2) == 0 ? 1 : -1) * 75;
             _happyGlowTimer = 1.0;
             SpawnBurst(ParticleKind.Heart, 5);
-            Say(PickLine("pat", PatLines), 3.0);
+            Say(PickPetLine("pat", PatLines, AgyPatLines), 3.0);
         }
 
         private void DoFeed()
@@ -1187,7 +1383,7 @@ namespace MusePet
             TriggerHop(220);
             SpawnBurst(ParticleKind.Sparkle, 6);
             SpawnBurst(ParticleKind.Heart, 2);
-            Say(PickLine("feed", FeedLines), 3.2);
+            Say(PickPetLine("feed", FeedLines, AgyFeedLines), 3.2);
         }
 
         private void DoToggleSleep()
@@ -1199,14 +1395,14 @@ namespace MusePet
                 _scaleX = 1.05;
                 _scaleY = 0.94;
                 SpawnBurst(ParticleKind.Zzz, 1);
-                Say(PickLine("sleep", SleepLines), 3.0);
+                Say(PickPetLine("sleep", SleepLines, AgySleepLines), 3.0);
             }
             else
             {
                 _awakeHoldTimer = 5.0;
                 TriggerHop(180);
                 SpawnBurst(ParticleKind.Sparkle, 4);
-                Say(PickLine("wake", WakeLines), 2.8);
+                Say(PickPetLine("wake", WakeLines, AgyWakeLines), 2.8);
             }
             UpdateMenuChecks();
         }
@@ -1270,8 +1466,115 @@ namespace MusePet
             }
         }
 
+        private void DoAskAntigravity()
+        {
+            _sleeping = false;
+            _awakeHoldTimer = 5.0;
+            if (_agyWindow != null && !_agyWindow.IsDisposed && _agyWindow.Visible)
+            {
+                _agyWindow.Hide();
+                return;
+            }
+            TriggerHop(130);
+            SpawnBurst(ParticleKind.Sparkle, 4);
+            if (_agyWindow == null || _agyWindow.IsDisposed)
+            {
+                    _agyWindow = new AgyChatWindow(
+                    _cfg,
+                    _sprite,
+                    delegate(bool thinking)
+                    {
+                        _agyThinking = thinking;
+                        if (thinking)
+                        {
+                            _sleeping = false;
+                            SpawnBurst(ParticleKind.Sparkle, 4);
+                            Say(PickLine("agy_busy", AgyBusyLines), 2.2);
+                        }
+                    },
+                    delegate(string reply)
+                    {
+                        TriggerHop(115);
+                        SpawnBurst(ParticleKind.Sparkle, 5);
+                        Say(PickLine("agy_reply", AgyReplyLines), 2.2);
+                    },
+                    delegate
+                    {
+                        MuseBridge.OpenAntigravity();
+                    },
+                    delegate
+                    {
+                        UpdateMenuChecks();
+                    });
+            }
+            _agyWindow.ShowBesidePet(GetVisiblePetRect(), _edgePeek);
+        }
+
+        private void SwitchCharacter(string target)
+        {
+            if (string.Equals(_cfg.ActiveCharacter, target, StringComparison.OrdinalIgnoreCase)) return;
+
+            double footCenterX = _winX + _padX + _spriteW / 2.0;
+            double footY = _winY + _padTop + _spriteH;
+
+            _cfg.ActiveCharacter = target;
+            _cfg.CustomImagePath = ""; // switch to built-in character pack
+            _cfg.Save();
+            PetTheme.IsPurple = IsAgy;
+
+            _sleeping = false;
+            _sleepProgress = 0;
+            _awakeHoldTimer = 5.0;
+            _poseOverride = "auto";
+
+            if (_agyWindow != null && !_agyWindow.IsDisposed && !IsAgy && _agyWindow.Visible)
+            {
+                _agyWindow.Hide();
+            }
+
+            LoadSprite();
+            LoadTrayIcon();
+            RecalcDimensions();
+
+            _winX = footCenterX - _padX - _spriteW / 2.0;
+            _winY = footY - _padTop - _spriteH;
+            if (_edgePeek != 0 && _spritePeekLeft != null)
+            {
+                SnapToEdgePeek(_edgePeek, false);
+            }
+            else
+            {
+                ClampPosition();
+            }
+            SavePosition();
+
+            if (_agyWindow != null && !_agyWindow.IsDisposed && IsAgy)
+            {
+                _agyWindow.SetAvatarSprite(_sprite);
+            }
+
+            UpdateMenuChecks();
+            TriggerHop(165);
+            SpawnBurst(ParticleKind.Sparkle, 8);
+            _happyGlowTimer = 1.0;
+
+            if (IsAgy)
+            {
+                Say(PickLine("sw_agy", AgySwitchToAgyLines), 2.8);
+            }
+            else
+            {
+                Say(PickLine("sw_muse", AgySwitchToMuseLines), 2.6);
+            }
+        }
+
         private void HandleSingleClick()
         {
+            if (IsAgy)
+            {
+                DoAskAntigravity();
+                return;
+            }
             if (_cfg.ClickAction == "main")
             {
                 DoOpenMainMuse();
@@ -1381,7 +1684,7 @@ namespace MusePet
                 _scaleX = 0.94;
                 _scaleY = 1.06;
                 SpawnBurst(ParticleKind.Exclaim, 1);
-                Say(PickLine("drag", DragLines), 2.2);
+                Say(PickPetLine("drag", DragLines, AgyDragLines), 2.2);
             }
 
             if (_isDragging)
@@ -1410,7 +1713,7 @@ namespace MusePet
                             _dizzyShown = true;
                             SpawnBurst(ParticleKind.Sweat, 2);
                             SpawnBurst(ParticleKind.Sparkle, 4);
-                            Say(PickLine("dizzy", DizzyLines), 2.8);
+                            Say(PickPetLine("dizzy", DizzyLines, AgyDizzyLines), 2.8);
                         }
                     }
                     _lastMoveDir = dir;
@@ -1457,7 +1760,7 @@ namespace MusePet
                             _scaleX = 1.15;
                             _scaleY = 0.85;
                             CheckAndSnapEdgePeek(true);
-                            if (_cfg.AttachChatToPet) MuseBridge.FollowPetIfOpen(GetVisiblePetRect(), _edgePeek, true);
+                            SyncChatWindowPosition();
                             SavePosition();
                         }
                     }
@@ -1467,11 +1770,11 @@ namespace MusePet
                         _scaleX = 1.12;
                         _scaleY = 0.88;
                         CheckAndSnapEdgePeek(true);
-                        if (_cfg.AttachChatToPet) MuseBridge.FollowPetIfOpen(GetVisiblePetRect(), _edgePeek, true);
+                        SyncChatWindowPosition();
                         SavePosition();
                         if (_edgePeek == 0 && !_dizzyShown && _rng.Next(3) != 0)
                         {
-                            Say(PickLine("drop", DropLines), 2.0);
+                            Say(PickPetLine("drop", DropLines, AgyDropLines), 2.0);
                         }
                     }
                 }
@@ -1523,6 +1826,7 @@ namespace MusePet
                 {
                     if (Visible) Hide();
                     if (_bubble.IsActive) _bubble.HideBubble();
+                    if (_agyWindow != null && !_agyWindow.IsDisposed && _agyWindow.Visible) _agyWindow.Hide();
                     return;
                 }
             }
@@ -1558,14 +1862,14 @@ namespace MusePet
                     _dropVelY = 0;
                     _scaleX = 1.18;
                     _scaleY = 0.82;
-                    SpawnBurst(ParticleKind.Feather, 2);
+                    SpawnBurst(IsAgy ? ParticleKind.Sparkle : ParticleKind.Feather, 2);
                     SavePosition();
                     if (_edgePeek == 0)
                     {
-                        Say(PickLine("drop", DropLines), 2.0);
+                        Say(PickPetLine("drop", DropLines, AgyDropLines), 2.0);
                     }
                 }
-                if (_cfg.AttachChatToPet) MuseBridge.FollowPetIfOpen(GetVisiblePetRect(), _edgePeek, true);
+                SyncChatWindowPosition();
             }
 
             // Hop physics
@@ -1592,8 +1896,8 @@ namespace MusePet
             }
 
             // Smooth sitting-down / peek-dozing sleep transition progress (0 = awake, 1.0 = asleep)
-            bool autoOfflineSleep = (_museState == MuseState.NotRunning && _awakeHoldTimer <= 0);
-            bool wantSleep = (_poseOverride == "sleep") || (_poseOverride == "auto" && !_isDragging && !_isFalling && (_sleeping || autoOfflineSleep));
+            bool autoOfflineSleep = (!IsAgy && _museState == MuseState.NotRunning && _awakeHoldTimer <= 0 && !_agyThinking);
+            bool wantSleep = (_poseOverride == "sleep") || (_poseOverride == "auto" && !_isDragging && !_isFalling && !_agyThinking && (_sleeping || autoOfflineSleep));
             if (wantSleep)
             {
                 _sleepProgress = Math.Min(1.0, _sleepProgress + dt * 2.05);
@@ -1652,8 +1956,9 @@ namespace MusePet
             bool isPeekingNow = (_edgePeek != 0 || _poseOverride == "peek") && !_isDragging;
             double targetSx = _isDragging ? 0.93 : 1.0;
             double targetSy = _isDragging ? 1.09 : 1.0;
-            double breathRate = _sleeping ? 1.4 : (_museState == MuseState.Busy ? 3.8 : 2.1);
-            double breathAmp = _sleeping ? 0.022 : (_museState == MuseState.Busy ? 0.028 : 0.017);
+            bool isBusyNow = (!IsAgy && _museState == MuseState.Busy) || (IsAgy && _agyThinking);
+            double breathRate = _sleeping ? 1.4 : (isBusyNow ? 3.8 : 2.1);
+            double breathAmp = _sleeping ? 0.022 : (isBusyNow ? 0.028 : 0.017);
             if (!_isDragging && !isPeekingNow)
             {
                 double b = Math.Sin(_totalTime * breathRate) * breathAmp;
@@ -1687,7 +1992,7 @@ namespace MusePet
             }
 
             // Sleep / Busy ambient particles
-            bool isActuallySleeping = _sleeping || (_museState == MuseState.NotRunning && _awakeHoldTimer <= 0);
+            bool isActuallySleeping = _sleeping || (!IsAgy && _museState == MuseState.NotRunning && _awakeHoldTimer <= 0);
             if (isActuallySleeping && !_isDragging)
             {
                 _sleepZTimer += dt;
@@ -1697,7 +2002,7 @@ namespace MusePet
                     SpawnBurst(ParticleKind.Zzz, 1);
                 }
             }
-            else if (_museState == MuseState.Busy)
+            else if (isBusyNow)
             {
                 _busySparkTimer += dt;
                 if (_busySparkTimer >= 0.85)
@@ -1735,8 +2040,15 @@ namespace MusePet
                 }
             }
 
-            MuseBridge.UpdateAnchorState(_cfg.AttachChatToPet && !_hiddenByUser && !_hiddenByFullscreen, GetVisiblePetRect(), _isDragging ? 0 : _edgePeek);
-            if (_cfg.AttachChatToPet && !_hiddenByUser && !_hiddenByFullscreen)
+            MuseBridge.UpdateAnchorState(!IsAgy && _cfg.AttachChatToPet && !_hiddenByUser && !_hiddenByFullscreen, GetVisiblePetRect(), _isDragging ? 0 : _edgePeek);
+            if (IsAgy)
+            {
+                if (_cfg.AttachChatToPet && _agyWindow != null && !_agyWindow.IsDisposed && _agyWindow.Visible && (_isDragging || _isFalling))
+                {
+                    _agyWindow.FollowPetIfVisible(GetVisiblePetRect(), _isDragging ? 0 : _edgePeek);
+                }
+            }
+            else if (_cfg.AttachChatToPet && !_hiddenByUser && !_hiddenByFullscreen)
             {
                 // Keep instant hook + fallback poll synced (100 Hz while dragging, ~10 Hz safety check when stationary)
                 double qaInterval = _isDragging ? 0.010 : 0.100;
@@ -1774,6 +2086,7 @@ namespace MusePet
                     _hiddenByFullscreen = true;
                     _targetFade = 0.0;
                     _bubble.HideBubble();
+                    if (_agyWindow != null && !_agyWindow.IsDisposed && _agyWindow.Visible) _agyWindow.Hide();
                 }
             }
             else if (_hiddenByFullscreen)
@@ -1850,18 +2163,42 @@ namespace MusePet
 
             if (_trayIcon != null)
             {
-                string statusText = _museState == MuseState.NotRunning
-                    ? "Muse 未启动"
-                    : (_museState == MuseState.Busy ? "Muse 忙碌中" : "Muse 待命中");
-                string tip = "Muse 桌宠 - " + statusText;
+                string tip;
+                if (IsAgy)
+                {
+                    tip = _agyThinking ? "Antigravity 桌宠 - 思考中…" : "Antigravity 桌宠 - 待命中";
+                }
+                else
+                {
+                    string statusText = _museState == MuseState.NotRunning
+                        ? "Muse 未启动"
+                        : (_museState == MuseState.Busy ? "Muse 忙碌中" : "Muse 待命中");
+                    tip = "Muse 桌宠 - " + statusText;
+                }
                 if (tip.Length > 63) tip = tip.Substring(0, 63);
                 _trayIcon.Text = tip;
             }
 
-            if (becameBusy && !_hiddenByFullscreen && !_hiddenByUser && !_sleeping)
+            if (!IsAgy && becameBusy && !_hiddenByFullscreen && !_hiddenByUser && !_sleeping)
             {
                 SpawnBurst(ParticleKind.Sparkle, 4);
                 Say(PickLine("busy", BusyLines), 2.6);
+            }
+        }
+
+        private void SyncChatWindowPosition()
+        {
+            if (!_cfg.AttachChatToPet) return;
+            if (IsAgy)
+            {
+                if (_agyWindow != null && !_agyWindow.IsDisposed && _agyWindow.Visible)
+                {
+                    _agyWindow.FollowPetIfVisible(GetVisiblePetRect(), _edgePeek);
+                }
+            }
+            else
+            {
+                MuseBridge.FollowPetIfOpen(GetVisiblePetRect(), _edgePeek, true);
             }
         }
 
@@ -1871,11 +2208,11 @@ namespace MusePet
             {
                 return;
             }
-            if (_museState == MuseState.NotRunning) return;
+            if (!IsAgy && _museState == MuseState.NotRunning) return;
             if (_rng.Next(2) == 0) return; // gentle, not spammy
 
-            SpawnBurst(ParticleKind.Note, 1);
-            Say(PickLine("idle", IdleLines), 3.6);
+            SpawnBurst(IsAgy ? ParticleKind.Sparkle : ParticleKind.Note, 1);
+            Say(PickPetLine("idle", IdleLines, AgyIdleLines), 3.6);
         }
 
         // === Rendering ===
@@ -1902,8 +2239,9 @@ namespace MusePet
                     sp.AddEllipse(cx - sw / 2f, footY - sh * 0.65f, sw, sh);
                     using (PathGradientBrush pgb = new PathGradientBrush(sp))
                     {
-                        pgb.CenterColor = Color.FromArgb((int)shadowAlpha, 72, 42, 20);
-                        pgb.SurroundColors = new Color[] { Color.FromArgb(0, 72, 42, 20) };
+                        Color shBase = IsAgy ? Color.FromArgb((int)shadowAlpha, 48, 28, 92) : Color.FromArgb((int)shadowAlpha, 72, 42, 20);
+                        pgb.CenterColor = shBase;
+                        pgb.SurroundColors = new Color[] { Color.FromArgb(0, shBase.R, shBase.G, shBase.B) };
                         _frameG.FillPath(pgb, sp);
                     }
                 }
@@ -1912,7 +2250,7 @@ namespace MusePet
             // Warm happy halo glow on interaction
             if (_happyGlowTimer > 0)
             {
-                float ga = (float)Math.Min(1.0, _happyGlowTimer) * 48f;
+                float ga = (float)Math.Min(1.0, _happyGlowTimer) * 54f;
                 float gw = _spriteW * 0.95f;
                 float gh = _spriteH * 0.92f;
                 using (GraphicsPath gp = new GraphicsPath())
@@ -1920,8 +2258,9 @@ namespace MusePet
                     gp.AddEllipse(cx - gw / 2f, _padTop + (_spriteH - gh) / 2f + (float)_hopY, gw, gh);
                     using (PathGradientBrush pgb = new PathGradientBrush(gp))
                     {
-                        pgb.CenterColor = Color.FromArgb((int)ga, 255, 224, 150);
-                        pgb.SurroundColors = new Color[] { Color.FromArgb(0, 255, 224, 150) };
+                        Color glowCol = IsAgy ? Color.FromArgb((int)ga, 182, 138, 255) : Color.FromArgb((int)ga, 255, 224, 150);
+                        pgb.CenterColor = glowCol;
+                        pgb.SurroundColors = new Color[] { Color.FromArgb(0, glowCol.R, glowCol.G, glowCol.B) };
                         _frameG.FillPath(pgb, gp);
                     }
                 }
@@ -2030,14 +2369,16 @@ namespace MusePet
                 _frameG.Restore(state);
             }
 
-            // Tiny cute status badge when Muse is busy
-            if (_museState == MuseState.Busy && !_sleeping)
+            // Tiny cute status badge when active character is busy thinking
+            bool showBusyBadge = ((!IsAgy && _museState == MuseState.Busy) || (IsAgy && _agyThinking)) && !_sleeping;
+            if (showBusyBadge)
             {
                 Rectangle curWork = Screen.FromPoint(new Point((int)(_winX + cx), (int)(_winY + _padTop + _spriteH * 0.16f))).WorkingArea;
                 bool badgeLeft = (_edgePeek == 1) || (_poseOverride == "peek") || ((_winX + cx) > curWork.Right - 130);
                 float bx = badgeLeft ? (_padX + _spriteW * 0.22f) : (_padX + _spriteW * 0.78f);
                 float by = _padTop + _spriteH * 0.16f + (float)Math.Sin(_totalTime * 6) * 3f + (float)_hopY;
-                DrawSparkle(_frameG, bx, by, 7f + (float)Math.Sin(_totalTime * 8) * 1.5f, Color.FromArgb(245, 255, 206, 86));
+                DrawSparkle(_frameG, bx, by, 7f + (float)Math.Sin(_totalTime * 8) * 1.5f,
+                    IsAgy ? Color.FromArgb(245, 178, 128, 255) : Color.FromArgb(245, 255, 206, 86));
             }
 
             // Particles
@@ -2057,7 +2398,9 @@ namespace MusePet
             float peekW = peekH * ((float)drawBmp.Width / Math.Max(1f, drawBmp.Height));
             float localWallX = (side == -1) ? (peekW * (float)PeekWallRatio) : (peekW * (1f - (float)PeekWallRatio));
             // Smooth zero-overshoot hover zoom + subtle vertical-only breath, anchored flush on the cut edge!
-            double bRate = (_sleeping || _museState == MuseState.NotRunning) ? 1.4 : (_museState == MuseState.Busy ? 3.4 : 2.0);
+            bool peekSleepState = _sleeping || (!IsAgy && _museState == MuseState.NotRunning);
+            bool peekBusyState = (!IsAgy && _museState == MuseState.Busy) || (IsAgy && _agyThinking);
+            double bRate = peekSleepState ? 1.4 : (peekBusyState ? 3.4 : 2.0);
             float peekSx = 1.0f + (float)(_hoverAmount * 0.032);
             float peekSy = 1.0f + (float)(_hoverAmount * 0.032 + Math.Sin(_totalTime * bRate) * 0.010);
             GraphicsState st = _frameG.Save();
@@ -2258,6 +2601,9 @@ namespace MusePet
         }
 
         // === Context Menu & Tray ===
+        private ToolStripMenuItem _miPrimaryChat;
+        private ToolStripMenuItem _miSecondaryMain;
+        private ToolStripMenuItem _miSwitchChar;
         private ToolStripMenuItem _miSleep;
         private ToolStripMenuItem _miAutoHideFs;
         private ToolStripMenuItem _miAttachChat;
@@ -2273,6 +2619,9 @@ namespace MusePet
         private ToolStripMenuItem _miOp100, _miOp85, _miOp70, _miOp50;
         private ToolStripMenuItem _miPeekMenu;
         private ToolStripMenuItem _miPeekOff, _miPeek8, _miPeek15, _miPeek25, _miPeek40, _miPeekCustom;
+        private ToolStripMenuItem _miAgyMenu;
+        private ToolStripMenuItem _miAgyModelHelium, _miAgyModelHydrogen, _miAgyModelAuto;
+        private ToolStripMenuItem _miAgyEffLow, _miAgyEffMed, _miAgyEffHigh, _miAgyEffXHigh;
 
         private void BuildContextMenu()
         {
@@ -2283,14 +2632,29 @@ namespace MusePet
             _menu.ShowCheckMargin = false;
 
             string hk = MuseBridge.GetQuickAccessDisplayName();
-            ToolStripMenuItem miChat = new ToolStripMenuItem("唤起 Muse 快捷对话 (" + hk + ")");
-            miChat.Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
-            miChat.Click += delegate { DoQuickChat(); };
-            _menu.Items.Add(miChat);
+            _miPrimaryChat = new ToolStripMenuItem("唤起 Muse 快捷对话 (" + hk + ")");
+            _miPrimaryChat.Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
+            _miPrimaryChat.Click += delegate
+            {
+                if (IsAgy) DoAskAntigravity();
+                else DoQuickChat();
+            };
+            _menu.Items.Add(_miPrimaryChat);
 
-            ToolStripMenuItem miMain = new ToolStripMenuItem("打开 Muse 主窗口");
-            miMain.Click += delegate { DoOpenMainMuse(); };
-            _menu.Items.Add(miMain);
+            _miSecondaryMain = new ToolStripMenuItem("打开 Muse 主窗口");
+            _miSecondaryMain.Click += delegate
+            {
+                if (IsAgy) MuseBridge.OpenAntigravity();
+                else DoOpenMainMuse();
+            };
+            _menu.Items.Add(_miSecondaryMain);
+
+            _miSwitchChar = new ToolStripMenuItem("叫 Antigravity 出来");
+            _miSwitchChar.Click += delegate
+            {
+                SwitchCharacter(IsAgy ? "muse" : "agy");
+            };
+            _menu.Items.Add(_miSwitchChar);
 
             _menu.Items.Add(new ToolStripSeparator());
 
@@ -2312,6 +2676,9 @@ namespace MusePet
 
             _menu.Items.Add(new ToolStripSeparator());
 
+            ToolStripMenuItem miSettings = new ToolStripMenuItem("设置");
+            _menu.Items.Add(miSettings);
+
             ToolStripMenuItem miClickMenu = new ToolStripMenuItem("左键单击动作");
             _miClickQuick = new ToolStripMenuItem("唤起 Muse 快捷对话 (推荐)");
             _miClickQuick.Click += delegate { _cfg.ClickAction = "quick"; _cfg.Save(); UpdateMenuChecks(); };
@@ -2320,7 +2687,7 @@ namespace MusePet
             _miClickPoke = new ToolStripMenuItem("拍一拍互动");
             _miClickPoke.Click += delegate { _cfg.ClickAction = "poke"; _cfg.Save(); UpdateMenuChecks(); };
             miClickMenu.DropDownItems.AddRange(new ToolStripItem[] { _miClickQuick, _miClickMain, _miClickPoke });
-            _menu.Items.Add(miClickMenu);
+            miSettings.DropDownItems.Add(miClickMenu);
 
             ToolStripMenuItem miPoseMenu = new ToolStripMenuItem("切换预览表情");
             _miPoseAuto = new ToolStripMenuItem("自动联动 (默认)");
@@ -2336,7 +2703,7 @@ namespace MusePet
             _miPosePeek = new ToolStripMenuItem("靠边探头偷看");
             _miPosePeek.Click += delegate { _poseOverride = "peek"; UpdateMenuChecks(); };
             miPoseMenu.DropDownItems.AddRange(new ToolStripItem[] { _miPoseAuto, _miPoseIdle, _miPoseSleep, _miPoseThink, _miPoseDrag, _miPosePeek });
-            _menu.Items.Add(miPoseMenu);
+            miSettings.DropDownItems.Add(miPoseMenu);
 
             ToolStripMenuItem miSizeMenu = new ToolStripMenuItem("大小调节");
             _miSize160 = new ToolStripMenuItem("小 (160px)");
@@ -2348,7 +2715,7 @@ namespace MusePet
             _miSize330 = new ToolStripMenuItem("超大 (330px)");
             _miSize330.Click += delegate { SetPetSize(330); };
             miSizeMenu.DropDownItems.AddRange(new ToolStripItem[] { _miSize160, _miSize210, _miSize270, _miSize330 });
-            _menu.Items.Add(miSizeMenu);
+            miSettings.DropDownItems.Add(miSizeMenu);
 
             ToolStripMenuItem miOpMenu = new ToolStripMenuItem("透明度");
             _miOp100 = new ToolStripMenuItem("100%");
@@ -2360,19 +2727,7 @@ namespace MusePet
             _miOp50 = new ToolStripMenuItem("50%");
             _miOp50.Click += delegate { _cfg.OpacityPercent = 50; _cfg.Save(); UpdateMenuChecks(); };
             miOpMenu.DropDownItems.AddRange(new ToolStripItem[] { _miOp100, _miOp85, _miOp70, _miOp50 });
-            _menu.Items.Add(miOpMenu);
-
-            _miAutoHideFs = new ToolStripMenuItem("全屏看视频/打游戏时自动隐藏");
-            _miAutoHideFs.Click += delegate { _cfg.AutoHideFullscreen = !_cfg.AutoHideFullscreen; _cfg.Save(); UpdateMenuChecks(); };
-            _menu.Items.Add(_miAutoHideFs);
-
-            _miAttachChat = new ToolStripMenuItem("聊天框弹出在人物旁边");
-            _miAttachChat.Click += delegate { _cfg.AttachChatToPet = !_cfg.AttachChatToPet; _cfg.Save(); UpdateMenuChecks(); };
-            _menu.Items.Add(_miAttachChat);
-
-            _miGravity = new ToolStripMenuItem("拖动后自动落回任务栏");
-            _miGravity.Click += delegate { _cfg.GravityToTaskbar = !_cfg.GravityToTaskbar; _cfg.Save(); UpdateMenuChecks(); };
-            _menu.Items.Add(_miGravity);
+            miSettings.DropDownItems.Add(miOpMenu);
 
             _miPeekMenu = new ToolStripMenuItem("靠边吸附距离");
             _miPeekOff = new ToolStripMenuItem("关闭吸附 (0px)");
@@ -2388,25 +2743,55 @@ namespace MusePet
             _miPeekCustom = new ToolStripMenuItem("自定义距离...");
             _miPeekCustom.Click += delegate { ShowEdgePeekMarginDialog(); };
             _miPeekMenu.DropDownItems.AddRange(new ToolStripItem[] { _miPeekOff, _miPeek8, _miPeek15, _miPeek25, _miPeek40, new ToolStripSeparator(), _miPeekCustom });
-            _menu.Items.Add(_miPeekMenu);
+            miSettings.DropDownItems.Add(_miPeekMenu);
+
+            miSettings.DropDownItems.Add(new ToolStripSeparator());
+
+            _miAutoHideFs = new ToolStripMenuItem("全屏看视频/打游戏时自动隐藏");
+            _miAutoHideFs.Click += delegate { _cfg.AutoHideFullscreen = !_cfg.AutoHideFullscreen; _cfg.Save(); UpdateMenuChecks(); };
+            miSettings.DropDownItems.Add(_miAutoHideFs);
+
+            _miAttachChat = new ToolStripMenuItem("聊天框弹出在人物旁边");
+            _miAttachChat.Click += delegate
+            {
+                _cfg.AttachChatToPet = !_cfg.AttachChatToPet;
+                _cfg.Save();
+                UpdateMenuChecks();
+                if (IsAgy && _agyWindow != null && !_agyWindow.IsDisposed)
+                {
+                    _agyWindow.SyncAttachMode(GetVisiblePetRect(), _edgePeek);
+                }
+                else
+                {
+                    MuseBridge.UpdateAnchorState(_cfg.AttachChatToPet, GetVisiblePetRect(), _edgePeek);
+                }
+                Say(_cfg.AttachChatToPet
+                    ? (IsAgy ? "你说的太对了，贴着你走确实极其方便 ✦" : "好哒，聊天框会跟在我身边啦~")
+                    : (IsAgy ? "完全听你的！想拖哪儿都行，怎么舒服怎么来~" : "好哒，聊天框会按默认位置弹出~"), 2.4);
+            };
+            miSettings.DropDownItems.Add(_miAttachChat);
+
+            _miGravity = new ToolStripMenuItem("拖动后自动落回任务栏");
+            _miGravity.Click += delegate { _cfg.GravityToTaskbar = !_cfg.GravityToTaskbar; _cfg.Save(); UpdateMenuChecks(); };
+            miSettings.DropDownItems.Add(_miGravity);
 
             _miIdleBubbles = new ToolStripMenuItem("偶尔自动冒小气泡");
             _miIdleBubbles.Click += delegate { _cfg.IdleBubbles = !_cfg.IdleBubbles; _cfg.Save(); UpdateMenuChecks(); };
-            _menu.Items.Add(_miIdleBubbles);
+            miSettings.DropDownItems.Add(_miIdleBubbles);
 
             _miTopMost = new ToolStripMenuItem("置顶显示");
             _miTopMost.Click += delegate { _cfg.TopMost = !_cfg.TopMost; _cfg.Save(); ApplyTopMost(); UpdateMenuChecks(); };
-            _menu.Items.Add(_miTopMost);
+            miSettings.DropDownItems.Add(_miTopMost);
 
-            _menu.Items.Add(new ToolStripSeparator());
+            miSettings.DropDownItems.Add(new ToolStripSeparator());
 
             ToolStripMenuItem miReset = new ToolStripMenuItem("重置位置到右下角");
-            miReset.Click += delegate { ShowFromUser(); ResetPositionToBottomRight(true); TriggerHop(100); Say(PickLine("reset", ResetLines), 2.2); };
-            _menu.Items.Add(miReset);
+            miReset.Click += delegate { ShowFromUser(); ResetPositionToBottomRight(true); SyncChatWindowPosition(); TriggerHop(100); Say(PickPetLine("reset", ResetLines, AgyResetLines), 2.2); };
+            miSettings.DropDownItems.Add(miReset);
 
             ToolStripMenuItem miChangeImg = new ToolStripMenuItem("更换形象图片...");
             miChangeImg.Click += delegate { PickCustomImage(); };
-            _menu.Items.Add(miChangeImg);
+            miSettings.DropDownItems.Add(miChangeImg);
 
             _miAutoStart = new ToolStripMenuItem("开机自动启动");
             _miAutoStart.Click += delegate
@@ -2416,7 +2801,41 @@ namespace MusePet
                 UpdateMenuChecks();
                 Say(next ? "好哒，下次开机我会自动来陪你~" : "好哒，已取消开机自启~", 2.6);
             };
-            _menu.Items.Add(_miAutoStart);
+            miSettings.DropDownItems.Add(_miAutoStart);
+
+            miSettings.DropDownItems.Add(new ToolStripSeparator());
+
+            _miAgyMenu = new ToolStripMenuItem("Antigravity 设置");
+            ToolStripMenuItem miAgyModelMenu = new ToolStripMenuItem("模型");
+            _miAgyModelHelium = new ToolStripMenuItem("Gemini Helium (默认)");
+            _miAgyModelHelium.Click += delegate { SetAgyModel("gemini-helium"); };
+            _miAgyModelHydrogen = new ToolStripMenuItem("Gemini Hydrogen");
+            _miAgyModelHydrogen.Click += delegate { SetAgyModel("gemini-4-hydrogen"); };
+            _miAgyModelAuto = new ToolStripMenuItem("跟随 agy 默认");
+            _miAgyModelAuto.Click += delegate { SetAgyModel("auto"); };
+            miAgyModelMenu.DropDownItems.AddRange(new ToolStripItem[] { _miAgyModelHelium, _miAgyModelHydrogen, _miAgyModelAuto });
+            _miAgyMenu.DropDownItems.Add(miAgyModelMenu);
+
+            ToolStripMenuItem miAgyEffMenu = new ToolStripMenuItem("思考强度");
+            _miAgyEffLow = new ToolStripMenuItem("Low (快)");
+            _miAgyEffLow.Click += delegate { SetAgyEffort("low"); };
+            _miAgyEffMed = new ToolStripMenuItem("Medium (均衡)");
+            _miAgyEffMed.Click += delegate { SetAgyEffort("medium"); };
+            _miAgyEffHigh = new ToolStripMenuItem("High (默认)");
+            _miAgyEffHigh.Click += delegate { SetAgyEffort("high"); };
+            _miAgyEffXHigh = new ToolStripMenuItem("XHigh (深思考)");
+            _miAgyEffXHigh.Click += delegate { SetAgyEffort("xhigh"); };
+            miAgyEffMenu.DropDownItems.AddRange(new ToolStripItem[] { _miAgyEffLow, _miAgyEffMed, _miAgyEffHigh, _miAgyEffXHigh });
+            _miAgyMenu.DropDownItems.Add(miAgyEffMenu);
+
+            _miAgyMenu.DropDownItems.Add(new ToolStripSeparator());
+            ToolStripMenuItem miAgyDesk = new ToolStripMenuItem("打开 Antigravity 桌面端");
+            miAgyDesk.Click += delegate
+            {
+                if (!MuseBridge.OpenAntigravity()) Say("没找到 Antigravity 桌面端~", 2.5);
+            };
+            _miAgyMenu.DropDownItems.Add(miAgyDesk);
+            miSettings.DropDownItems.Add(_miAgyMenu);
 
             _menu.Items.Add(new ToolStripSeparator());
 
@@ -2433,6 +2852,18 @@ namespace MusePet
 
         private void UpdateMenuChecks()
         {
+            if (IsAgy)
+            {
+                _miPrimaryChat.Text = "问 Antigravity (agy)";
+                _miSecondaryMain.Text = "打开 Antigravity 桌面端";
+                _miSwitchChar.Text = "叫 Muse 出来";
+            }
+            else
+            {
+                _miPrimaryChat.Text = "唤起 Muse 快捷对话 (" + MuseBridge.GetQuickAccessDisplayName() + ")";
+                _miSecondaryMain.Text = "打开 Muse 主窗口";
+                _miSwitchChar.Text = "叫 Antigravity 出来";
+            }
             _miSleep.Text = _sleeping ? "醒过来" : "小憩一会儿";
             _miAutoHideFs.Checked = _cfg.AutoHideFullscreen;
             _miAttachChat.Checked = _cfg.AttachChatToPet;
@@ -2471,6 +2902,33 @@ namespace MusePet
             _miPeek25.Checked = _cfg.EdgePeekMargin == 25;
             _miPeek40.Checked = _cfg.EdgePeekMargin == 40;
             _miPeekCustom.Checked = _cfg.EdgePeekMargin != 0 && _cfg.EdgePeekMargin != 8 && _cfg.EdgePeekMargin != 15 && _cfg.EdgePeekMargin != 25 && _cfg.EdgePeekMargin != 40;
+
+            _miAgyMenu.Text = "Antigravity 设置 (" + AgyChatWindow.GetModelDisplayName(_cfg.AgyModel) + " · " + AgyChatWindow.GetEffortDisplayName(_cfg.AgyEffort) + ")";
+            _miAgyModelHelium.Checked = _cfg.AgyModel == "gemini-helium";
+            _miAgyModelHydrogen.Checked = _cfg.AgyModel == "gemini-4-hydrogen";
+            _miAgyModelAuto.Checked = _cfg.AgyModel == "auto";
+            _miAgyEffLow.Checked = _cfg.AgyEffort == "low";
+            _miAgyEffMed.Checked = _cfg.AgyEffort == "medium";
+            _miAgyEffHigh.Checked = _cfg.AgyEffort == "high";
+            _miAgyEffXHigh.Checked = _cfg.AgyEffort == "xhigh";
+        }
+
+        private void SetAgyModel(string model)
+        {
+            _cfg.AgyModel = model;
+            _cfg.Save();
+            if (_agyWindow != null && !_agyWindow.IsDisposed) _agyWindow.UpdateHeaderText();
+            UpdateMenuChecks();
+            Say("已切换 agy 模型为 " + AgyChatWindow.GetModelDisplayName(model) + "~", 2.2);
+        }
+
+        private void SetAgyEffort(string effort)
+        {
+            _cfg.AgyEffort = effort;
+            _cfg.Save();
+            if (_agyWindow != null && !_agyWindow.IsDisposed) _agyWindow.UpdateHeaderText();
+            UpdateMenuChecks();
+            Say("已切换思考强度为 " + AgyChatWindow.GetEffortDisplayName(effort) + "~", 2.2);
         }
 
         private void SetEdgePeekMargin(int px)
@@ -2482,6 +2940,7 @@ namespace MusePet
             {
                 _edgePeek = 0;
                 ClampPosition();
+                SyncChatWindowPosition();
             }
             _cfg.Save();
             UpdateMenuChecks();
@@ -2569,6 +3028,7 @@ namespace MusePet
             _winY = footY - _padTop - _spriteH;
             ClampPosition();
             SavePosition();
+            SyncChatWindowPosition();
             UpdateMenuChecks();
             TriggerHop(95);
             RenderFrame();
@@ -2589,7 +3049,7 @@ namespace MusePet
                     ClampPosition();
                     TriggerHop(130);
                     SpawnBurst(ParticleKind.Sparkle, 6);
-                    Say(PickLine("change_img", ChangeImgLines), 2.8);
+                    Say(PickPetLine("change_img", ChangeImgLines, AgyChangeImgLines), 2.8);
                 }
             }
         }
@@ -2612,7 +3072,7 @@ namespace MusePet
             {
                 ShowFromUser();
                 TriggerHop(120);
-                Say(PickLine("summon", SummonLines), 2.4);
+                Say(PickPetLine("summon", SummonLines, AgySummonLines), 2.4);
             };
         }
 
@@ -2622,6 +3082,7 @@ namespace MusePet
             if (_hiddenByUser)
             {
                 _bubble.HideBubble();
+                if (_agyWindow != null && !_agyWindow.IsDisposed && _agyWindow.Visible) _agyWindow.Hide();
                 _targetFade = 0.0;
             }
             else
@@ -2653,6 +3114,11 @@ namespace MusePet
                 _trayIcon.Dispose();
                 _trayIcon = null;
             }
+            if (_agyWindow != null)
+            {
+                _agyWindow.Dispose();
+                _agyWindow = null;
+            }
             if (_bubble != null)
             {
                 _bubble.HideBubble();
@@ -2676,6 +3142,7 @@ namespace MusePet
                 if (_trayIcon != null) { _trayIcon.Visible = false; _trayIcon.Dispose(); }
                 if (_menu != null) _menu.Dispose();
                 if (_bubble != null) _bubble.Dispose();
+                if (_agyWindow != null) _agyWindow.Dispose();
                 ReleaseFrameBuffer();
                 ClearScaledCache();
                 if (_sprite != null) _sprite.Dispose();
