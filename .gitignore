@@ -1,0 +1,7 @@
+# Runtime local settings
+config.json
+
+# Optional local compiled binaries (blocked if unsigned on Smart App Control)
+*.exe
+*.pdb
+*.log
