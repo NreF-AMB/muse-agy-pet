@@ -211,17 +211,75 @@ namespace MusePet
         }
     }
 
-    // Crisp 2px blinking caret on dark background (always unobstructed and clearly visible!)
-    internal class CaretTextBox : TextBox
+    // RichEdit-based input box: dark IME composition (no white box!) + native faint placeholder that vanishes on first keystroke or IME start
+    internal class CaretTextBox : RichTextBox
     {
+        private const int WM_PAINT = 0x000F;
+        private const int WM_IME_STARTCOMPOSITION = 0x010D;
+        private const int WM_IME_ENDCOMPOSITION = 0x010E;
+        private const int WM_IME_COMPOSITION = 0x010F;
+        private bool _imeComposing = false;
+        private string _placeholder = "消息";
+        private Color _placeholderColor = Color.FromArgb(124, 118, 146);
+
+        public CaretTextBox()
+        {
+            BorderStyle = BorderStyle.None;
+            ScrollBars = RichTextBoxScrollBars.None;
+            DetectUrls = false;
+            AcceptsTab = false;
+            WordWrap = true;
+            Multiline = true;
+            ShortcutsEnabled = true;
+        }
+
+        protected override void OnTextChanged(EventArgs e)
+        {
+            base.OnTextChanged(e);
+            Invalidate();
+        }
+
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == WM_IME_STARTCOMPOSITION || m.Msg == WM_IME_COMPOSITION)
+            {
+                if (!_imeComposing)
+                {
+                    _imeComposing = true;
+                    Invalidate();
+                }
+            }
+            else if (m.Msg == WM_IME_ENDCOMPOSITION)
+            {
+                _imeComposing = false;
+                Invalidate();
+            }
+
             base.WndProc(ref m);
+
             if (m.Msg == NativeMethods.WM_SETFOCUS && IsHandleCreated)
             {
                 int caretH = Math.Max(14, Font.Height);
                 NativeMethods.CreateCaret(Handle, IntPtr.Zero, 2, caretH);
                 NativeMethods.ShowCaret(Handle);
+                Invalidate();
+            }
+            else if (m.Msg == WM_PAINT && IsHandleCreated && TextLength == 0 && !_imeComposing)
+            {
+                try
+                {
+                    using (Graphics g = Graphics.FromHwnd(Handle))
+                    {
+                        TextRenderer.DrawText(
+                            g,
+                            _placeholder,
+                            Font,
+                            new Point(4, 1),
+                            _placeholderColor,
+                            TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                    }
+                }
+                catch { }
             }
         }
     }
@@ -1128,7 +1186,6 @@ namespace MusePet
         private AvatarBadgeWindow _badge;
         private ChatBubbleView _bubbleView;
         private CaretTextBox _txtInput;
-        private Label _lblPlaceholder;
         private Panel _btnClose;
         private Panel _btnSettings;
         private Panel _btnSend;
@@ -1344,13 +1401,10 @@ namespace MusePet
             _bubbleView.MouseUp += CardMouseUp;
             Controls.Add(_bubbleView);
 
-            // Borderless Muse-style input box with crisp custom 2px blinking caret
+            // Borderless RichEdit-based Muse-style input box (dark IME composition, crisp 2px blinking caret!)
             _txtInput = new CaretTextBox();
             _txtInput.Location = new Point(24, 34);
             _txtInput.Size = new Size(CardWidth - 48, 30);
-            _txtInput.Multiline = true;
-            _txtInput.AcceptsReturn = true;
-            _txtInput.BorderStyle = BorderStyle.None;
             _txtInput.BackColor = BgComposer;
             _txtInput.ForeColor = TextMain;
             _txtInput.Font = new Font("Microsoft YaHei UI", 10.5f);
@@ -1360,24 +1414,7 @@ namespace MusePet
             _txtInput.KeyDown += InputKeyDown;
             _txtInput.GotFocus += delegate { _inputFocused = true; if (_expanded) Invalidate(GetComposerRect()); };
             _txtInput.LostFocus += delegate { _inputFocused = false; if (_expanded) Invalidate(GetComposerRect()); };
-            _txtInput.TextChanged += delegate
-            {
-                _lblPlaceholder.Visible = (_txtInput.Text.Length == 0);
-            };
             Controls.Add(_txtInput);
-
-            // Offset +5px so the 2px blinking caret at x=0 of _txtInput is ALWAYS clearly visible!
-            _lblPlaceholder = new Label();
-            _lblPlaceholder.Text = "消息";
-            _lblPlaceholder.ForeColor = TextMuted;
-            _lblPlaceholder.BackColor = BgComposer;
-            _lblPlaceholder.Font = new Font("Microsoft YaHei UI", 10.5f);
-            _lblPlaceholder.Location = new Point(29, 34);
-            _lblPlaceholder.AutoSize = true;
-            _lblPlaceholder.Cursor = Cursors.IBeam;
-            _lblPlaceholder.Click += delegate { _txtInput.Focus(); };
-            Controls.Add(_lblPlaceholder);
-            _lblPlaceholder.BringToFront();
 
             // Compact settings gear button right to the LEFT of the circular Send button
             _btnSettings = new Panel();
@@ -1834,7 +1871,6 @@ namespace MusePet
                 Rectangle comp = GetComposerRect();
                 _txtInput.Location = new Point(comp.Left + 14, comp.Top + 12);
                 _txtInput.Size = new Size(comp.Width - 28, 38);
-                _lblPlaceholder.Location = new Point(comp.Left + 19, comp.Top + 12);
                 _btnSettings.Location = new Point(comp.Right - 84, comp.Bottom - 40);
                 _btnSend.Location = new Point(comp.Right - 42, comp.Bottom - 40);
             }
@@ -1842,7 +1878,6 @@ namespace MusePet
             {
                 _txtInput.Location = new Point(24, 34);
                 _txtInput.Size = new Size(CardWidth - 48, 30);
-                _lblPlaceholder.Location = new Point(29, 34);
                 _btnSettings.Location = new Point(CardWidth - 96, newH - 44);
                 _btnSend.Location = new Point(CardWidth - 54, newH - 44);
             }
@@ -1891,6 +1926,20 @@ namespace MusePet
 
         private void InputKeyDown(object sender, KeyEventArgs e)
         {
+            if (e.Control && e.KeyCode == Keys.V)
+            {
+                // Paste plain text only so copied HTML/fonts never break dark styling
+                e.SuppressKeyPress = true;
+                try
+                {
+                    if (Clipboard.ContainsText())
+                    {
+                        _txtInput.SelectedText = Clipboard.GetText(TextDataFormat.UnicodeText);
+                    }
+                }
+                catch { }
+                return;
+            }
             if (e.KeyCode == Keys.Enter && !e.Shift)
             {
                 e.SuppressKeyPress = true;
@@ -2160,7 +2209,6 @@ namespace MusePet
             EnsureAcpClient();
 
             _txtInput.Clear();
-            _lblPlaceholder.Visible = true;
             _bubbleView.AddUserMessage(prompt);
             SetThinkingState(true);
 

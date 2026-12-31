@@ -139,9 +139,15 @@ namespace MusePet
                     if (enable)
                     {
                         string baseDir = GetBaseDir();
+                        string vbs = Path.Combine(baseDir, "MusePet.vbs");
                         string ps1 = Path.Combine(baseDir, "MusePet.ps1");
                         string cmd;
-                        if (File.Exists(ps1))
+                        if (File.Exists(vbs))
+                        {
+                            // Launch via GUI-subsystem wscript.exe so Windows never flashes/shows a console or Terminal window at login
+                            cmd = "wscript.exe \"" + vbs + "\"";
+                        }
+                        else if (File.Exists(ps1))
                         {
                             cmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -STA -File \"" + ps1 + "\"";
                         }
